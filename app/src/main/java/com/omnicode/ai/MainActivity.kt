@@ -2,6 +2,7 @@ package com.omnicode.ai
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -25,19 +26,21 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +49,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 
 private val Bg = Color(0xFF0B1020)
 private val Panel = Color(0xFF151D30)
@@ -53,6 +68,8 @@ private val Panel2 = Color(0xFF1D2940)
 private val Accent = Color(0xFF9B8CFF)
 private val Muted = Color(0xFFAAB6CC)
 private val Green = Color(0xFF55D6A0)
+private val Orange = Color(0xFFFFB86B)
+private val Red = Color(0xFFFF7070)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -66,16 +83,13 @@ private fun OmniCodeApp() {
     val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(0) }
     var projectUri by remember { mutableStateOf<Uri?>(null) }
-
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
         if (uri != null) {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
                 Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, flags)
-            }
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, flags) }
             projectUri = uri
         }
     }
@@ -94,8 +108,8 @@ private fun OmniCodeApp() {
             containerColor = Bg,
             bottomBar = {
                 NavigationBar(containerColor = Panel) {
-                    val labels = listOf("Home", "Agent", "Files", "Terminal", "Settings")
-                    val icons = listOf("⌂", "✦", "▤", ">_", "⚙")
+                    val labels = listOf("Home", "Agent", "Files", "Runtime", "Settings")
+                    val icons = listOf("⌂", "✦", "▤", "▣", "⚙")
                     labels.forEachIndexed { index, label ->
                         NavigationBarItem(
                             selected = selectedTab == index,
@@ -112,28 +126,28 @@ private fun OmniCodeApp() {
                     modifier = Modifier.padding(padding),
                     projectUri = projectUri,
                     onChooseProject = { folderPicker.launch(null) },
-                    onOpenAgent = { selectedTab = 1 }
+                    onOpenAgent = { selectedTab = 1 },
+                    onOpenRuntime = { selectedTab = 3 }
                 )
                 1 -> PlaceholderScreen(
                     "AI Agent",
-                    "OpenCode Agent will be connected in Phase 4.",
-                    "Agent runtime is not installed yet."
-                , Modifier.padding(padding))
+                    "OpenCode Agent · Phase 4",
+                    "The Ubuntu root filesystem installer is being added first. OpenCode will be connected after the Linux execution engine is integrated.",
+                    Modifier.padding(padding)
+                )
                 2 -> PlaceholderScreen(
                     "Project Files",
                     projectUri?.lastPathSegment ?: "No project selected",
-                    "Choose a project folder from the Home screen. File browsing arrives in Phase 5."
-                , Modifier.padding(padding))
-                3 -> PlaceholderScreen(
-                    "Terminal",
-                    "Embedded terminal is planned",
-                    "PTY and shell integration will be added after the Runtime milestone."
-                , Modifier.padding(padding))
+                    "Choose a project folder from Home. File browsing and safe project sync are planned for Phase 5.",
+                    Modifier.padding(padding)
+                )
+                3 -> RuntimeScreen(Modifier.padding(padding))
                 else -> PlaceholderScreen(
                     "Settings",
-                    "OmniCode AI · v0.1.0",
-                    "Runtime, Provider and security settings will appear in upcoming phases."
-                , Modifier.padding(padding))
+                    "OmniCode AI · v0.2.0",
+                    "Runtime data is stored inside the app's private storage. Provider and security settings will arrive in later phases.",
+                    Modifier.padding(padding)
+                )
             }
         }
     }
@@ -144,7 +158,8 @@ private fun Dashboard(
     modifier: Modifier = Modifier,
     projectUri: Uri?,
     onChooseProject: () -> Unit,
-    onOpenAgent: () -> Unit
+    onOpenAgent: () -> Unit,
+    onOpenRuntime: () -> Unit
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 18.dp),
@@ -153,15 +168,12 @@ private fun Dashboard(
         item {
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier.size(42.dp).background(Accent.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) { Text("⌘", color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Bold) }
+                BrandMark()
                 Column(Modifier.padding(start = 11.dp).weight(1f)) {
                     Text("OmniCode AI", fontSize = 21.sp, fontWeight = FontWeight.Bold)
                     Text("Your mobile AI development workspace", color = Muted, fontSize = 11.sp)
                 }
-                StatusPill("PHASE 1")
+                StatusPill("PHASE 2A")
             }
         }
         item {
@@ -170,24 +182,26 @@ private fun Dashboard(
                     Text("WORKSPACE OVERVIEW", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                     Spacer(Modifier.height(10.dp))
                     Text("Build something great.", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                    Text("Your AI coding environment starts here.", color = Muted, fontSize = 13.sp)
+                    Text("Prepare your standalone Linux coding environment.", color = Muted, fontSize = 13.sp)
                     Spacer(Modifier.height(15.dp))
                     Button(
                         onClick = onOpenAgent,
                         colors = ButtonDefaults.buttonColors(containerColor = Accent),
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Open Agent Workspace", color = Color(0xFF101326), fontWeight = FontWeight.Bold)
-                    }
+                    ) { Text("Open Agent Workspace", color = Color(0xFF101326), fontWeight = FontWeight.Bold) }
                 }
             }
         }
         item {
             Text("SERVICES", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Muted, letterSpacing = 1.sp)
             Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                ServiceCard("OmniRoute", "Provider gateway", "Not installed", "⇄", false)
-                ServiceCard("OpenCode", "AI coding agent", "Not installed", "✦", false)
-                ServiceCard("Ubuntu Runtime", "Embedded ARM64 environment", "Planned · Phase 2", "▣", false)
+                ServiceCard("Ubuntu Root Filesystem", "Ubuntu 24.04.5 · ARM64", "Installer ready", "▣", true)
+                ServiceCard("PRoot Engine", "Android-native Linux execution", "Phase 2B", "⌘", false)
+                ServiceCard("OmniRoute", "Provider gateway", "Phase 3", "⇄", false)
+                ServiceCard("OpenCode", "AI coding agent", "Phase 4", "✦", false)
+            }
+            OutlinedButton(onClick = onOpenRuntime, modifier = Modifier.fillMaxWidth()) {
+                Text("Open Ubuntu Runtime Manager")
             }
         }
         item {
@@ -205,20 +219,140 @@ private fun Dashboard(
                     OutlinedButton(onClick = onChooseProject, modifier = Modifier.fillMaxWidth()) {
                         Text(if (projectUri == null) "Choose Project Folder" else "Change Project Folder")
                     }
-                    Text("Folder permission is saved by Android when supported. File sync will be implemented in a later phase.", color = Muted, fontSize = 10.sp)
+                    Text("Android folder access is saved when supported. File sync is a later milestone.", color = Muted, fontSize = 10.sp)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(10.dp)) }
+    }
+}
+
+@Composable
+private fun RuntimeScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val workManager = remember { WorkManager.getInstance(context) }
+    val scope = rememberCoroutineScope()
+    var workInfo by remember { mutableStateOf<WorkInfo?>(null) }
+    var installed by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            val infos = runCatching {
+                withContext(Dispatchers.IO) {
+                    workManager.getWorkInfosForUniqueWork(UbuntuRootfsWorker.UNIQUE_WORK).get()
+                }
+            }.getOrNull()
+            workInfo = infos?.firstOrNull()
+            installed = withContext(Dispatchers.IO) { UbuntuRootfsWorker.isInstalled(context) }
+            delay(1000)
+        }
+    }
+
+    val progress = workInfo?.progress?.getInt("progress", 0) ?: 0
+    val stage = workInfo?.progress?.getString("stage") ?: ""
+    val running = workInfo?.state == WorkInfo.State.RUNNING || workInfo?.state == WorkInfo.State.ENQUEUED
+    val failedMessage = workInfo?.outputData?.getString("error")
+    val isArm64 = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize().padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Text("Ubuntu Runtime", fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text("Embedded Linux · standalone mode · no Termux dependency", color = Muted, fontSize = 12.sp)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("UBUNTU 24.04.5", fontSize = 11.sp, color = Muted, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        StatusPill(if (installed) "ROOTFS READY" else if (running) "INSTALLING" else "NOT INSTALLED")
+                    }
+                    Text(if (installed) "Ubuntu root filesystem is installed" else "Install Ubuntu Base", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("ARM64 root filesystem from the official Ubuntu image server. Download is about 29 MB; extracted storage is larger.", color = Muted, fontSize = 12.sp)
+                    if (running) {
+                        LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                        Text("${progress}% · $stage", color = Accent, fontSize = 11.sp)
+                    }
+                    if (!isArm64) {
+                        Text("This build requires an ARM64 (arm64-v8a) Android device.", color = Red, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            localError = null
+                            val request = OneTimeWorkRequestBuilder<UbuntuRootfsWorker>()
+                                .setConstraints(
+                                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                                )
+                                .addTag(UbuntuRootfsWorker.UNIQUE_WORK)
+                                .build()
+                            workManager.enqueueUniqueWork(
+                                UbuntuRootfsWorker.UNIQUE_WORK,
+                                ExistingWorkPolicy.KEEP,
+                                request
+                            )
+                        },
+                        enabled = !installed && !running && isArm64,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Accent)
+                    ) {
+                        Text(if (running) "Ubuntu setup running…" else if (installed) "Ubuntu Installed" else "Download & Install Ubuntu", color = Color(0xFF101326), fontWeight = FontWeight.Bold)
+                    }
+                    if (running) {
+                        OutlinedButton(
+                            onClick = { workManager.cancelUniqueWork(UbuntuRootfsWorker.UNIQUE_WORK) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Cancel installation") }
+                    }
+                    if (installed) {
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        File(context.filesDir, UbuntuRootfsWorker.ROOTFS_DIR).deleteRecursively()
+                                    }
+                                    installed = false
+                                    workInfo = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Remove Ubuntu files") }
+                    }
+                    if (failedMessage != null) Text("Install failed: $failedMessage", color = Red, fontSize = 11.sp)
+                    if (localError != null) Text(localError ?: "", color = Red, fontSize = 11.sp)
                 }
             }
         }
         item {
-            Card(colors = CardDefaults.cardColors(containerColor = Panel2), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(15.dp)) {
-                    Text("NEXT MILESTONE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Embedded Ubuntu ARM64 Runtime", fontWeight = FontWeight.Bold)
-                    Text("The next phase adds the downloadable runtime bootstrap and health checks.", color = Muted, fontSize = 12.sp)
+            Card(colors = CardDefaults.cardColors(containerColor = Panel2), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("LINUX ENGINE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("PRoot engine integration · Phase 2B", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text(
+                        "This phase installs and verifies the Ubuntu ARM64 root filesystem. The Android-native PRoot engine is not bundled in this build yet, so starting a Linux shell is intentionally disabled until that engine and its loader are integrated and tested.",
+                        color = Muted,
+                        fontSize = 12.sp
+                    )
+                    Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
+                        Text("Start Ubuntu · coming in Phase 2B")
+                    }
+                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
+                        Text("Stop Ubuntu")
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("DEVICE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("ABI: ${Build.SUPPORTED_ABIS.firstOrNull() ?: "Unknown"}", fontSize = 12.sp)
+                    Text("Storage: app-private internal storage", color = Muted, fontSize = 11.sp)
+                    Text("Rootfs source: cdimage.ubuntu.com", color = Muted, fontSize = 11.sp)
+                }
+            }
         }
     }
 }
@@ -230,16 +364,15 @@ private fun ServiceCard(title: String, subtitle: String, status: String, glyph: 
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier.size(40.dp).background(Panel2, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) { Text(glyph, color = Accent, fontSize = 21.sp) }
+            Box(Modifier.size(40.dp).background(Panel2, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Text(glyph, color = Accent, fontSize = 21.sp)
+            }
             Column(Modifier.padding(start = 11.dp).weight(1f)) {
                 Text(title, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, color = Muted, fontSize = 11.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Box(Modifier.size(7.dp).background(if (ready) Green else Color(0xFFFFB86B), CircleShape))
+                Box(Modifier.size(7.dp).background(if (ready) Green else Orange, CircleShape))
                 Spacer(Modifier.height(4.dp))
                 Text(status, color = Muted, fontSize = 9.sp)
             }
@@ -265,11 +398,16 @@ private fun PlaceholderScreen(title: String, subtitle: String, description: Stri
 }
 
 @Composable
-private fun StatusPill(text: String) {
+private fun BrandMark() {
     Box(
-        modifier = Modifier.background(Accent.copy(alpha = 0.15f), RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
+        modifier = Modifier.size(42.dp).background(Accent.copy(alpha = 0.18f), RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) { Text("⌘", color = Accent, fontSize = 25.sp, fontWeight = FontWeight.Bold) }
+}
+
+@Composable
+private fun StatusPill(text: String) {
+    Box(Modifier.background(Accent.copy(alpha = 0.15f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 6.dp)) {
         Text(text, color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold)
     }
 }
