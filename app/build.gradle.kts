@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.omnicode.ai"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.omnicode.ai"
