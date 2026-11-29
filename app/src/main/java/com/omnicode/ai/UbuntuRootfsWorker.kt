@@ -146,7 +146,7 @@ class UbuntuRootfsWorker(
                 val outputFile = output.toFile()
                 when {
                     entry.isDirectory -> outputFile.mkdirs()
-                    entry.isSymbolicLink || entry.isLink -> pendingLinks += TarLink(relative, entry.linkName, entry.isLink)
+                    entry.isSymbolicLink || entry.isLink -> pendingLinks += TarLink(relative.toString(), entry.linkName, entry.isLink)
                     entry.isFile -> {
                         outputFile.parentFile?.mkdirs()
                         FileOutputStream(outputFile).use { out ->
