@@ -235,6 +235,8 @@ private fun RuntimeScreen(modifier: Modifier = Modifier) {
     var workInfo by remember { mutableStateOf<WorkInfo?>(null) }
     var installed by remember { mutableStateOf(false) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var runtimeTestResult by remember { mutableStateOf<String?>(null) }
+    var testingRuntime by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -331,13 +333,32 @@ private fun RuntimeScreen(modifier: Modifier = Modifier) {
                     Text("LINUX ENGINE", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Text("PRoot engine integration · Phase 2B", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                     Text(
-                        "This phase installs and verifies the Ubuntu ARM64 root filesystem. The Android-native PRoot engine is not bundled in this build yet, so starting a Linux shell is intentionally disabled until that engine and its loader are integrated and tested.",
+                        "PRoot and its Android loader are included in the app source. Use Test Ubuntu Runtime to verify binary extraction and Ubuntu startup. Interactive terminal support is a later step.",
                         color = Muted,
                         fontSize = 12.sp
                     )
-                    Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
-                        Text("Start Ubuntu · coming in Phase 2B")
-                    }
+                    Button(
+    onClick = {
+        scope.launch {
+            testingRuntime = true
+            runtimeTestResult = UbuntuRuntime.test(context)
+            testingRuntime = false
+        }
+    },
+    enabled = installed && !running && !testingRuntime && isArm64,
+    modifier = Modifier.fillMaxWidth(),
+    colors = ButtonDefaults.buttonColors(containerColor = Accent)
+) {
+    Text(if (testingRuntime) "Testing Ubuntu..." else "Test Ubuntu Runtime")
+}
+
+runtimeTestResult?.let {
+    Text(
+        it,
+        color = if (it.contains("OMNICODE_PROOT_OK")) Green else Red,
+        fontSize = 11.sp
+    )
+}
                     OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth()) {
                         Text("Stop Ubuntu")
                     }
