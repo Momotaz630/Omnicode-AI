@@ -100,6 +100,10 @@ class UbuntuTerminalSession private constructor(
 
     fun isAlive(): Boolean = process.isAlive
 
+    suspend fun exitCode(): Int = withContext(Dispatchers.IO) {
+        process.waitFor()
+    }
+
     fun stop() {
         runCatching { writer.close() }
         runCatching { reader.close() }

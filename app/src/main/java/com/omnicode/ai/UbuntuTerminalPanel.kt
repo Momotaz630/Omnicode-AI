@@ -55,7 +55,7 @@ fun UbuntuTerminalPanel(installed: Boolean, installing: Boolean) {
         ready = false
 
         try {
-            while (activeSession.isAlive()) {
+            while (true) {
                 val line = activeSession.readLine() ?: break
 
                 when (line) {
@@ -71,6 +71,11 @@ fun UbuntuTerminalPanel(installed: Boolean, installing: Boolean) {
             }
         } catch (e: Exception) {
             append("Terminal error: ${e.message}")
+        }
+
+        if (!activeSession.isAlive()) {
+            val code = runCatching { activeSession.exitCode() }.getOrNull()
+            if (code != null) append("Process exit code: $code")
         }
 
         ready = false
