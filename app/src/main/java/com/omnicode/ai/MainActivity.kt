@@ -366,6 +366,12 @@ runtimeTestResult?.let {
             }
         }
         item {
+            UbuntuTerminalPanel(
+                installed = installed,
+                installing = running
+            )
+        }
+        item {
             Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text("DEVICE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
