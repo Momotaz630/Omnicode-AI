@@ -11,7 +11,15 @@ object OpenCodeInstaller {
             set -e
             export DEBIAN_FRONTEND=noninteractive
 
+            echo "===== REPAIRING PACKAGE DATABASE ====="
+            dpkg --configure -a || true
+            apt-get -f install -y
+            dpkg --configure -a
+
+            echo "===== UPDATING PACKAGE LISTS ====="
             apt-get update
+
+            echo "===== INSTALLING NODE.JS AND NPM ====="
             apt-get install -y --no-install-recommends \
                 nodejs npm ca-certificates
 
