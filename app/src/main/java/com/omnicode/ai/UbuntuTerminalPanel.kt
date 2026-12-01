@@ -45,8 +45,9 @@ fun UbuntuTerminalPanel(installed: Boolean, installing: Boolean) {
     }
 
     DisposableEffect(session) {
+        val activeSession = session
         onDispose {
-            session?.stop()
+            activeSession?.stop()
         }
     }
 
@@ -64,6 +65,10 @@ fun UbuntuTerminalPanel(installed: Boolean, installing: Boolean) {
                         append("Ubuntu shell ready.")
                     }
                     UbuntuTerminalSession.PROMPT_MARKER -> {
+                        if (!ready) {
+                            ready = true
+                            append("Ubuntu shell ready.")
+                        }
                         append("root@omnicode:~#")
                     }
                     else -> append(line)

@@ -47,6 +47,7 @@ class UbuntuTerminalSession private constructor(
                     printf '%s\n' '$READY_MARKER'
                     while IFS= read -r line; do
                         eval "${'$'}line"
+                        status=${'$'}?
                         printf '\n%s\n' '$PROMPT_MARKER'
                     done
                 """.trimIndent()
