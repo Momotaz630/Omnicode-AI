@@ -36,7 +36,8 @@ class OpenCodeServerService : Service() {
         private const val NOTIFICATION_ID = 4100
     }
 
-    private var process: Process? = null
+    @Volatile private var process: Process? = null
+    @Volatile private var startupThread: Thread? = null
     private var monitorThread: Thread? = null
     @Volatile private var serverReady = false
 
@@ -63,13 +64,15 @@ class OpenCodeServerService : Service() {
 
     @Synchronized
     private fun startServer() {
-        if (process?.isAlive == true) {
+        if (process?.isAlive == true ||
+            startupThread?.isAlive == true
+        ) {
             publishStatus()
             return
         }
 
         val notification = buildNotification(
-            "Starting OpenCode server..."
+            "Preparing bundled OpenCode..."
         )
 
         if (Build.VERSION.SDK_INT >= 34) {
@@ -84,33 +87,23 @@ class OpenCodeServerService : Service() {
 
         val config = ProviderConfigStore.load(this)
 
-        if (config == null) {
-            publishMessage(
-                "Save provider configuration first."
-            )
+        if (config == null || config.apiKey.isBlank()) {
+            publishMessage("Save a valid provider configuration first.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
 
-        if (config.apiKey.isBlank()) {
-            publishMessage("Provider API key is empty.")
-            stopSelf()
-            return
-        }
-
-        val rootfs = File(
-            filesDir,
-            UbuntuRootfsWorker.ROOTFS_DIR
-        )
+        val rootfs = File(filesDir, UbuntuRootfsWorker.ROOTFS_DIR)
 
         if (!UbuntuRootfsWorker.isInstalled(this)) {
             publishMessage("Ubuntu rootfs is not installed.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
 
         val nativeDir = File(applicationInfo.nativeLibraryDir)
-
         val proot = File(nativeDir, "libproot.so")
         val loader = File(nativeDir, "libproot-loader.so")
         val loader32 = File(nativeDir, "libproot-loader32.so")
@@ -119,6 +112,7 @@ class OpenCodeServerService : Service() {
                 it.isFile && it.canExecute()
             }) {
             publishMessage("PRoot binaries are missing.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
@@ -127,161 +121,162 @@ class OpenCodeServerService : Service() {
             OpenCodeServerCredentialStore.getOrCreate(this)
         } catch (e: Exception) {
             publishMessage("Cannot load server credentials.")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
 
-        try {
-            UbuntuRootfsPermissions.prepare(rootfs)
-            UbuntuDnsConfig.configure(this, rootfs)
-        } catch (e: Exception) {
-            publishMessage("Cannot configure Ubuntu DNS: ${e.message}")
-            stopSelf()
-            return
-        }
+        stopping.set(false)
 
-        try {
-            OpenCodeConfigGenerator.writeToUbuntu(this)
-        } catch (e: Exception) {
-            publishMessage("Cannot generate OpenCode config: ${e.message}")
-            stopSelf()
-            return
-        }
+        startupThread = Thread {
+            try {
+                publishMessage("Extracting bundled OpenCode ${BundledOpenCodeRuntime.VERSION}...")
 
-        val tmp = File(cacheDir, "proot-tmp")
-        tmp.mkdirs()
+                val binary = BundledOpenCodeRuntime.install(this, rootfs)
 
-        val log = File(cacheDir, "opencode-server.log")
+                if (stopping.get()) return@Thread
 
-        val command = listOf(
-            proot.absolutePath,
-            "--rootfs=${rootfs.absolutePath}",
-            "-0",
-            "-w", "/root",
-            "-b", "/dev",
-            "-b", "/proc",
-            "-b", "/sys",
-            "/bin/bash",
-            "--noprofile",
-            "--norc",
-            "-lc",
-            "exec opencode serve --hostname $HOST --port $PORT"
-        )
+                publishMessage("Configuring Ubuntu runtime...")
 
-        try {
-            stopping.set(false)
+                UbuntuRootfsPermissions.prepare(rootfs)
+                UbuntuDnsConfig.configure(this, rootfs)
 
-            val builder = ProcessBuilder(command)
-                .redirectErrorStream(true)
-                .redirectOutput(log)
+                OpenCodeConfigGenerator.writeToUbuntu(this)
 
-            val env = builder.environment()
+                if (stopping.get()) return@Thread
 
-            env["PROOT_LOADER"] = loader.absolutePath
-            env["PROOT_LOADER_32"] = loader32.absolutePath
-            env["PROOT_TMP_DIR"] = tmp.absolutePath
-            env["HOME"] = "/root"
-            env["PATH"] =
-                "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-            env["TERM"] = "dumb"
+                val tmp = File(cacheDir, "proot-tmp")
+                tmp.mkdirs()
 
-            env[OpenCodeConfigGenerator.API_KEY_ENV] =
-                config.apiKey
+                val log = File(cacheDir, "opencode-server.log")
 
-            env["OPENCODE_SERVER_PASSWORD"] = password
+                val command = listOf(
+                    proot.absolutePath,
+                    "--rootfs=${rootfs.absolutePath}",
+                    "-0",
+                    "-w", "/root",
+                    "-b", "/dev",
+                    "-b", "/proc",
+                    "-b", "/sys",
+                    "/bin/bash",
+                    "--noprofile",
+                    "--norc",
+                    "-lc",
+                    "exec /usr/local/bin/opencode serve --hostname $HOST --port $PORT"
+                )
 
-            serverReady = false
-            process = builder.start()
+                val builder = ProcessBuilder(command)
+                    .redirectErrorStream(true)
+                    .redirectOutput(log)
 
-            publishMessage("OpenCode process launched; checking API readiness.")
+                val env = builder.environment()
+                env["PROOT_LOADER"] = loader.absolutePath
+                env["PROOT_LOADER_32"] = loader32.absolutePath
+                env["PROOT_TMP_DIR"] = tmp.absolutePath
+                env["HOME"] = "/root"
+                env["PATH"] =
+                    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+                env["TERM"] = "dumb"
+                env[OpenCodeConfigGenerator.API_KEY_ENV] = config.apiKey
+                env["OPENCODE_SERVER_PASSWORD"] = password
 
-            val current = process
+                if (stopping.get()) return@Thread
 
-            monitorThread = Thread {
-                val deadline = System.currentTimeMillis() + 30_000L
-                var ready = false
+                serverReady = false
+                val launched = builder.start()
+                process = launched
 
-                while (
-                    !stopping.get() &&
-                    current?.isAlive == true &&
-                    System.currentTimeMillis() < deadline &&
-                    !ready
-                ) {
-                    try {
-                        Socket().use { socket ->
-                            socket.connect(
-                                InetSocketAddress(HOST, PORT),
-                                500
-                            )
-                        }
-                        ready = true
-                    } catch (_: Exception) {
+                publishMessage("Bundled OpenCode launched; checking API readiness.")
+
+                monitorThread = Thread {
+                    val deadline = System.currentTimeMillis() + 30_000L
+                    var ready = false
+
+                    while (
+                        !stopping.get() &&
+                        launched.isAlive &&
+                        System.currentTimeMillis() < deadline &&
+                        !ready
+                    ) {
                         try {
-                            Thread.sleep(500)
+                            Socket().use { socket ->
+                                socket.connect(
+                                    InetSocketAddress(HOST, PORT),
+                                    500
+                                )
+                            }
+                            ready = true
+                        } catch (_: Exception) {
+                            try {
+                                Thread.sleep(500)
+                            } catch (_: InterruptedException) {
+                                break
+                            }
+                        }
+                    }
+
+                    if (ready && !stopping.get() && launched.isAlive) {
+                        serverReady = true
+                        publishMessage("OpenCode API ready at http://$HOST:$PORT")
+                    } else if (!stopping.get() && launched.isAlive) {
+                        publishMessage("OpenCode API readiness timeout; stopping server.")
+                        launched.destroy()
+
+                        try {
+                            if (!launched.waitFor(
+                                    3,
+                                    java.util.concurrent.TimeUnit.SECONDS
+                                )
+                            ) {
+                                launched.destroyForcibly()
+                            }
                         } catch (_: InterruptedException) {
-                            break
+                            launched.destroyForcibly()
+                            Thread.currentThread().interrupt()
                         }
                     }
-                }
 
-                if (ready && !stopping.get() && current?.isAlive == true) {
-                    serverReady = true
-                    publishMessage("OpenCode API ready at http://$HOST:$PORT")
-                } else if (!stopping.get() && current?.isAlive == true) {
-                    publishMessage("OpenCode API readiness timeout; stopping server process.")
-                    current.destroy()
-
-                    try {
-                        if (!current.waitFor(
-                                3,
-                                java.util.concurrent.TimeUnit.SECONDS
-                            )
-                        ) {
-                            current.destroyForcibly()
-                        }
+                    val exitCode = try {
+                        launched.waitFor()
                     } catch (_: InterruptedException) {
-                        current.destroyForcibly()
-                        Thread.currentThread().interrupt()
+                        null
                     }
-                }
 
-                val exitCode = try {
-                    current?.waitFor()
-                } catch (_: InterruptedException) {
-                    null
+                    if (!stopping.get()) {
+                        serverReady = false
+                        process = null
+                        publishMessage("OpenCode server exited. Code: $exitCode")
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                    }
+                }.apply {
+                    name = "OpenCodeServerMonitor"
+                    start()
                 }
+            } catch (e: Exception) {
+                process?.destroyForcibly()
+                process = null
 
                 if (!stopping.get()) {
-                    serverReady = false
-                    process = null
-
                     publishMessage(
-                        "OpenCode server exited. Code: $exitCode"
+                        "Bundled OpenCode startup failed: ${e.javaClass.simpleName}: ${e.message}"
                     )
-
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
-            }.apply {
-                name = "OpenCodeServerMonitor"
-                start()
+            } finally {
+                startupThread = null
             }
-        } catch (e: Exception) {
-            process?.destroyForcibly()
-            process = null
-
-            publishMessage(
-                "Server start failed: ${e.javaClass.simpleName}"
-            )
-
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        }.apply {
+            name = "OmniCodeBundledRuntimeSetup"
+            start()
         }
     }
 
     @Synchronized
     private fun stopServer() {
         stopping.set(true)
+        startupThread?.interrupt()
         serverReady = false
 
         process?.let {
@@ -361,6 +356,7 @@ class OpenCodeServerService : Service() {
 
     override fun onDestroy() {
         stopping.set(true)
+        startupThread?.interrupt()
         serverReady = false
 
         process?.destroyForcibly()

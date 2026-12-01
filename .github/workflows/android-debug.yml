@@ -34,6 +34,15 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
+      - name: Download and verify bundled OpenCode ARM64
+        run: |
+          mkdir -p app/src/main/assets/runtime
+          curl -fL --retry 3 \
+            "https://github.com/anomalyco/opencode/releases/download/v1.19.5/opencode-linux-arm64.tar.gz" \
+            -o /tmp/opencode-linux-arm64.tar.gz
+          echo "fae5be262d693b7c5e562856cc473e59e741772936db0c0600ac0d5ed5bd088b  /tmp/opencode-linux-arm64.tar.gz" | sha256sum -c -
+          cp /tmp/opencode-linux-arm64.tar.gz app/src/main/assets/runtime/opencode-linux-arm64.tar.gz
+
       - name: Build debug APK
         run: ./gradlew --no-daemon :app:assembleDebug
 

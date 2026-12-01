@@ -234,10 +234,6 @@ private fun RuntimeScreen(modifier: Modifier = Modifier) {
     var localError by remember { mutableStateOf<String?>(null) }
     var runtimeTestResult by remember { mutableStateOf<String?>(null) }
     var testingRuntime by remember { mutableStateOf(false) }
-    var installingOpenCode by remember { mutableStateOf(false) }
-    var checkingOpenCode by remember { mutableStateOf(false) }
-    var openCodeInstalled by remember { mutableStateOf(false) }
-    var openCodeResult by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -377,85 +373,26 @@ runtimeTestResult?.let {
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("OPENCODE AI AGENT", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text("OpenCode ${OpenCodeInstaller.REQUIRED_VERSION}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                "OPENCODE AI AGENT",
+                                color = Accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "OpenCode ${BundledOpenCodeRuntime.VERSION}",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
-                        StatusPill(if (openCodeInstalled) "INSTALLED" else "NOT INSTALLED")
+                        StatusPill("BUNDLED")
                     }
 
                     Text(
-                        "Install the coding agent inside the embedded Ubuntu environment. Termux is not required at runtime.",
+                        "OpenCode is included in the APK. It is extracted automatically into Ubuntu when the AI server starts. No separate download, Node.js or npm installation is required.",
                         color = Muted,
                         fontSize = 12.sp
                     )
-
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                installingOpenCode = true
-                                openCodeResult = "Installing OpenCode. This may take several minutes..."
-                                try {
-                                    val result = OpenCodeInstaller.install(context)
-                                    openCodeResult = result.output +
-                                        "\nExit code: ${result.exitCode}"
-                                    openCodeInstalled = result.success &&
-                                        result.output.contains("OPENCODE_INSTALL_VERIFIED")
-                                } catch (e: Exception) {
-                                    openCodeResult = "ERROR: ${e.message}"
-                                } finally {
-                                    installingOpenCode = false
-                                }
-                            }
-                        },
-                        enabled = installed && !running &&
-                            !installingOpenCode && !checkingOpenCode,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = Accent)
-                    ) {
-                        Text(
-                            if (installingOpenCode) "Installing OpenCode..."
-                            else if (openCodeInstalled) "Reinstall OpenCode"
-                            else "Install OpenCode 1.19.5",
-                            color = Color(0xFF101326),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                checkingOpenCode = true
-                                try {
-                                    val result = OpenCodeInstaller.check(context)
-                                    openCodeResult = result.output +
-                                        "\nExit code: ${result.exitCode}"
-                                    openCodeInstalled = result.success &&
-                                        result.output.contains(OpenCodeInstaller.REQUIRED_VERSION)
-                                } catch (e: Exception) {
-                                    openCodeResult = "ERROR: ${e.message}"
-                                } finally {
-                                    checkingOpenCode = false
-                                }
-                            }
-                        },
-                        enabled = installed && !running &&
-                            !installingOpenCode && !checkingOpenCode,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (checkingOpenCode) "Checking..." else "Check OpenCode Version")
-                    }
-
-                    if (installingOpenCode) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-
-                    openCodeResult?.let {
-                        Text(
-                            it,
-                            color = if (openCodeInstalled) Green else Muted,
-                            fontSize = 10.sp
-                        )
-                    }
                 }
             }
         }
