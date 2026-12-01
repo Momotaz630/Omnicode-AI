@@ -78,6 +78,7 @@ object UbuntuCommandExecutor {
         var process: Process? = null
 
         try {
+            UbuntuRootfsPermissions.prepare(rootfs)
             val dnsServers = UbuntuDnsConfig.configure(context, rootfs)
 
             process = ProcessBuilder(args)

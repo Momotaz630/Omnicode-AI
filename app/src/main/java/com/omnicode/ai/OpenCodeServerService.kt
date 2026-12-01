@@ -132,6 +132,7 @@ class OpenCodeServerService : Service() {
         }
 
         try {
+            UbuntuRootfsPermissions.prepare(rootfs)
             UbuntuDnsConfig.configure(this, rootfs)
         } catch (e: Exception) {
             publishMessage("Cannot configure Ubuntu DNS: ${e.message}")
