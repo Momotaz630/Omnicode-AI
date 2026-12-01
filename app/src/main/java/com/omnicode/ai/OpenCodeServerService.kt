@@ -132,6 +132,14 @@ class OpenCodeServerService : Service() {
         }
 
         try {
+            UbuntuDnsConfig.configure(this, rootfs)
+        } catch (e: Exception) {
+            publishMessage("Cannot configure Ubuntu DNS: ${e.message}")
+            stopSelf()
+            return
+        }
+
+        try {
             OpenCodeConfigGenerator.writeToUbuntu(this)
         } catch (e: Exception) {
             publishMessage("Cannot generate OpenCode config: ${e.message}")

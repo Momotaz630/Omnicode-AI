@@ -78,6 +78,8 @@ object UbuntuCommandExecutor {
         var process: Process? = null
 
         try {
+            val dnsServers = UbuntuDnsConfig.configure(context, rootfs)
+
             process = ProcessBuilder(args)
                 .redirectErrorStream(true)
                 .redirectOutput(log)
@@ -102,11 +104,13 @@ object UbuntuCommandExecutor {
                 process.waitFor(2, TimeUnit.SECONDS)
             }
 
-            val output = if (log.isFile) {
+            val commandOutput = if (log.isFile) {
                 log.readText().takeLast(100_000)
             } else {
                 "(No output)"
             }
+
+            val output = "Ubuntu DNS: ${dnsServers.joinToString(", ")}\n$commandOutput"
 
             val code = if (finished) process.exitValue() else null
 
