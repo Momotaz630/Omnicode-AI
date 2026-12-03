@@ -1,0 +1,46 @@
+name: Build OmniRoute ARM64 Runtime
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout OmniCode AI
+        uses: actions/checkout@v4
+
+      - name: Checkout OmniRoute source
+        uses: actions/checkout@v4
+        with:
+          repository: cheaper-inference/OmniRoute
+          ref: v3.8.53
+          path: omniroute
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Linux ARM64 dependencies
+        working-directory: omniroute
+        run: npm ci
+
+      - name: Build OmniRoute
+        working-directory: omniroute
+        run: npm run build:release
+
+      - name: Package runtime
+        run: |
+          tar -czf OmniRoute-Linux-ARM64.tar.gz -C omniroute dist
+
+      - name: Upload runtime artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniRoute-Linux-ARM64
+          path: OmniRoute-Linux-ARM64.tar.gz
+          retention-days: 14
