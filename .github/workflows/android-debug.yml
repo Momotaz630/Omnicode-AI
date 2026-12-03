@@ -1,4 +1,4 @@
-name: Build OmniCode AI APK
+name: Build OmniCode AI with OmniRoute
 
 on:
   workflow_dispatch:
@@ -9,44 +9,107 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Build Debug APK
-    runs-on: ubuntu-latest
+  build-omniroute:
+    name: Build OmniRoute Linux ARM64 Runtime
+    runs-on: ubuntu-24.04-arm
 
     steps:
-      - name: Checkout source
+      - name: Checkout OmniRoute source
+        uses: actions/checkout@v4
+        with:
+          repository: cheaper-inference/OmniRoute
+          ref: v3.8.53
+          path: omniroute
+
+      - name: Setup Node.js for build
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        working-directory: omniroute
+        run: npm ci
+
+      - name: Build release
+        working-directory: omniroute
+        run: npm run build:release
+
+      - name: Download Linux ARM64 Node runtime
+        run: |
+          curl -fL --retry 3 \
+            https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-arm64.tar.xz \
+            -o node-arm64.tar.xz
+          mkdir -p runtime/node
+          tar -xJf node-arm64.tar.xz \
+            --strip-components=1 \
+            -C runtime/node
+
+      - name: Assemble OmniRoute runtime
+        run: |
+          mkdir -p runtime/omniroute
+          cp -a omniroute/dist/. runtime/omniroute/
+          test -f runtime/omniroute/server.js
+          test -x runtime/node/bin/node
+          runtime/node/bin/node --version
+          tar -czf OmniRoute-Android-ARM64.tar.gz runtime
+
+      - name: Upload OmniRoute runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: OmniRoute-Android-ARM64
+          path: OmniRoute-Android-ARM64.tar.gz
+          retention-days: 14
+
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    needs: build-omniroute
+
+    steps:
+      - name: Checkout OmniCode AI
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Download OmniRoute runtime
+        uses: actions/download-artifact@v4
+        with:
+          name: OmniRoute-Android-ARM64
+          path: /tmp/omniroute-artifact
+
+      - name: Prepare bundled runtime assets
+        run: |
+          mkdir -p app/src/main/assets/runtime
+          tar -xzf /tmp/omniroute-artifact/OmniRoute-Android-ARM64.tar.gz \
+            -C app/src/main/assets/runtime
+
+      - name: Setup JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.6.0"
 
-      - name: Set up Android SDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v4
 
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Download and verify bundled OpenCode ARM64
+      - name: Download and verify OpenCode ARM64
         run: |
-          mkdir -p app/src/main/assets/runtime
           curl -fL --retry 3 \
-            "https://github.com/anomalyco/opencode/releases/download/v1.19.5/opencode-linux-arm64.tar.gz" \
+            https://github.com/anomalyco/opencode/releases/download/v1.19.5/opencode-linux-arm64.tar.gz \
             -o /tmp/opencode-linux-arm64.tar.gz
           echo "fae5be262d693b7c5e562856cc473e59e741772936db0c0600ac0d5ed5bd088b  /tmp/opencode-linux-arm64.tar.gz" | sha256sum -c -
-          cp /tmp/opencode-linux-arm64.tar.gz app/src/main/assets/runtime/opencode-linux-arm64.tar.gz
+          cp /tmp/opencode-linux-arm64.tar.gz app/src/main/assets/runtime/
 
       - name: Build debug APK
         run: ./gradlew --no-daemon :app:assembleDebug
 
-      - name: Upload APK artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: OmniCode-AI-debug
