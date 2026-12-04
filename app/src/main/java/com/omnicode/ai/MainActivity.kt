@@ -254,6 +254,22 @@ private fun RuntimeScreen(modifier: Modifier = Modifier) {
     val failedMessage = workInfo?.outputData?.getString("error")
     val isArm64 = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" }
 
+    var omniRouteRunning by remember { mutableStateOf(false) }
+    var omniRouteMessage by remember { mutableStateOf("OmniRoute is stopped.") }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            val prefs = context.getSharedPreferences(
+                "omniroute_server_runtime",
+                android.content.Context.MODE_PRIVATE
+            )
+            omniRouteRunning = prefs.getBoolean("running", false)
+            omniRouteMessage = prefs.getString("message", "OmniRoute is stopped.")
+                ?: "OmniRoute is stopped."
+            delay(1000)
+        }
+    }
+
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -362,6 +378,74 @@ runtimeTestResult?.let {
                 }
             }
         }
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Panel2),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("OMNIROUTE MODEL ROUTER", color = Accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("OmniRoute ${BundledOmniRouteRuntime.VERSION}", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    StatusPill(if (omniRouteRunning) "RUNNING" else "STOPPED")
+                    Text(omniRouteMessage, color = Muted, fontSize = 12.sp)
+                    Text("API: http://127.0.0.1:20128/v1", color = Muted, fontSize = 11.sp)
+                    Text("Dashboard: http://127.0.0.1:20128/dashboard", color = Muted, fontSize = 11.sp)
+
+                    Button(
+                        onClick = {
+                            val intent = Intent(context, OmniRouteServerService::class.java)
+                                .setAction(OmniRouteServerService.ACTION_START)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                context.startForegroundService(intent)
+                            } else {
+                                context.startService(intent)
+                            }
+                        },
+                        enabled = installed && !omniRouteRunning,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Start OmniRoute")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            context.startService(
+                                Intent(context, OmniRouteServerService::class.java)
+                                    .setAction(OmniRouteServerService.ACTION_STOP)
+                            )
+                        },
+                        enabled = omniRouteRunning,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Stop OmniRoute")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:20128/dashboard"))
+                                )
+                            }.onFailure {
+                                omniRouteMessage = "Could not open Dashboard in browser."
+                            }
+                        },
+                        enabled = omniRouteRunning,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open OmniRoute Dashboard")
+                    }
+
+                    if (!installed) {
+                        Text("Install Ubuntu first.", color = Orange, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Panel),
